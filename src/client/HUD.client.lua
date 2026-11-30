@@ -124,76 +124,84 @@ local function ornateBar(parent, size, pos, c1, c2, textSize)
 	end
 end
 
--- ------------------------------------------------------------ bottom-left status panel (clean medallion + banner + stacked bars)
-local panel = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 24, 1, -24), Size = UDim2.fromOffset(440, 112),
+-- ------------------------------------------------------------ centre status bars (health over energy, smoky backdrop)
+local status = new("Frame", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -150), Size = UDim2.fromOffset(360, 40),
 	BackgroundTransparency = 1 }, gui)
 
--- banner behind name + bars, fading out to the right
-local banner = new("Frame", { Size = UDim2.fromOffset(360, 78), Position = UDim2.fromOffset(70, 18), BackgroundColor3 = Color3.new(1, 1, 1),
-	BorderSizePixel = 0, ZIndex = 1 }, panel)
-new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(30, 28, 32), Color3.fromRGB(8, 8, 10)),
-	Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.05), NumberSequenceKeypoint.new(0.75, 0.2), NumberSequenceKeypoint.new(1, 1) }) }, banner)
-local topLine = spike(banner, 300, UDim2.new(0, 190, 0, 0), 0, 2)
-local botLine = spike(banner, 300, UDim2.new(0, 190, 1, 0), 0, 2)
-topLine.BackgroundTransparency, botLine.BackgroundTransparency = 0.3, 0.3
+-- drifting smoke wisps behind the health bar
+local wisps = {}
+local rng = Random.new(7)
+for i = 1, 18 do
+	local w = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = Color3.fromRGB(8, 8, 10), BorderSizePixel = 0,
+		Size = UDim2.fromOffset(rng:NextInteger(34, 70), rng:NextInteger(16, 28)), ZIndex = 1 }, status)
+	corner(w, UDim.new(1, 0))
+	new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) }) }, w)
+	local x = (i - 0.5) / 18 * 1.08 - 0.04
+	wisps[i] = { f = w, x = x, y = rng:NextNumber(-6, 4), ph = rng:NextNumber(0, 6.28), sp = rng:NextNumber(0.4, 1.1),
+		base = rng:NextNumber(0.55, 0.8) }
+end
 
-text(banner, { Size = UDim2.fromOffset(220, 26), Position = UDim2.fromOffset(52, 4), TextSize = 22, TextXAlignment = Enum.TextXAlignment.Left,
-	Text = player.DisplayName })
-local lvlLabel = text(banner, { Size = UDim2.fromOffset(90, 26), Position = UDim2.fromOffset(218, 4), TextSize = 16,
-	TextXAlignment = Enum.TextXAlignment.Right, Text = "Lv. 1", TextColor3 = Color3.fromRGB(205, 195, 240) })
-
--- stacked bars in one silver-trimmed frame (health over energy)
-local function plainBar(parent, size, pos, c1, c2, textSize)
-	local trough = new("Frame", { Size = size, Position = pos, BackgroundColor3 = Color3.fromRGB(14, 6, 8), BorderSizePixel = 0,
-		ClipsDescendants = true, ZIndex = 3 }, parent)
-	local trail = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(235, 225, 225), BackgroundTransparency = 0.4,
+-- grainy bar: grey frame, textured gradient fill, damage trail, centred value
+local function grainBar(size, pos, c1, c2, seed, textSize)
+	local frame = new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Size = size, Position = pos, BackgroundColor3 = Color3.fromRGB(20, 20, 24),
+		BorderSizePixel = 0, ZIndex = 3 }, status)
+	corner(frame, UDim.new(0, 3))
+	local st = new("UIStroke", { Thickness = 1.5, Color = Color3.new(1, 1, 1) }, frame)
+	new("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.fromRGB(190, 190, 198), Color3.fromRGB(90, 90, 98)) }, st)
+	local trough = new("Frame", { Size = UDim2.new(1, -4, 1, -4), Position = UDim2.fromOffset(2, 2), BackgroundTransparency = 1,
+		ClipsDescendants = true, ZIndex = 3 }, frame)
+	local trail = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(240, 230, 230), BackgroundTransparency = 0.35,
 		BorderSizePixel = 0, ZIndex = 4 }, trough)
+	corner(trail, UDim.new(0, 2))
 	local fill = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 5 }, trough)
-	new("UIGradient", { Rotation = 90, Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, c2), ColorSequenceKeypoint.new(0.4, c1), ColorSequenceKeypoint.new(1, c2) }) }, fill)
-	new("Frame", { Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.75, BorderSizePixel = 0, ZIndex = 6 }, fill)
-	local label = text(trough, { Size = UDim2.fromScale(1, 1), TextSize = textSize, Text = "", ZIndex = 9 })
+	corner(fill, UDim.new(0, 2))
+	-- grain: a horizontal gradient with uneven light/dark keys
+	local r = Random.new(seed)
+	local keys = {}
+	for k = 0, 18 do
+		local t = k / 18
+		local c = c1:Lerp(c2, r:NextNumber(0, 0.45))
+		keys[#keys + 1] = ColorSequenceKeypoint.new(t, c)
+	end
+	new("UIGradient", { Color = ColorSequence.new(keys) }, fill)
+	-- vertical shading + top highlight
+	local shade = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, ZIndex = 6 }, fill)
+	new("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.85), NumberSequenceKeypoint.new(0.45, 1),
+		NumberSequenceKeypoint.new(1, 0.55) }) }, shade)
+	new("Frame", { Size = UDim2.new(1, -4, 0, 1), Position = UDim2.fromOffset(2, 1), BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.6, BorderSizePixel = 0, ZIndex = 7 }, fill)
+	local label = text(frame, { Size = UDim2.fromScale(1, 1), TextSize = textSize, Text = "", ZIndex = 9, TextTransparency = 1 })
+	frame.MouseEnter:Connect(function() label.TextTransparency = 0 end)
+	frame.MouseLeave:Connect(function() label.TextTransparency = 1 end)
 	local shown, trailK = 1, 1
 	return function(k, value, dt)
 		k = math.clamp(k, 0, 1)
 		shown += (k - shown) * (1 - math.exp(-18 * dt))
 		if trailK < shown then trailK = shown else trailK += (shown - trailK) * (1 - math.exp(-3 * dt)) end
 		fill.Size = UDim2.fromScale(shown, 1)
+		fill.Visible = shown > 0.004
 		trail.Size = UDim2.fromScale(trailK, 1)
 		trail.Visible = trailK > shown + 0.003
 		label.Text = value
 	end
 end
-local bars = new("Frame", { Size = UDim2.fromOffset(276, 40), Position = UDim2.fromOffset(52, 34), BackgroundColor3 = C.ink,
-	BorderSizePixel = 0, ZIndex = 2 }, banner)
-silverStroke(bars, 1.5)
-local setHP = plainBar(bars, UDim2.new(1, -4, 0, 22), UDim2.fromOffset(2, 2), C.hp1, C.hp2, 16)
-local setEN = plainBar(bars, UDim2.new(1, -4, 0, 12), UDim2.fromOffset(2, 26), C.en1, C.en2, 11)
--- finial on the bar's tip
-diamond(bars, 12, UDim2.new(1, 0, 0.5, 0), 8)
-spike(bars, 22, UDim2.new(1, 14, 0.5, 0), 0, 7)
 
--- XP line under the bars
-local xpBack = new("Frame", { Size = UDim2.fromOffset(276, 3), Position = UDim2.fromOffset(52, 79), BackgroundColor3 = C.ink, BorderSizePixel = 0, ZIndex = 3 }, banner)
-local xpFill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.xp, BorderSizePixel = 0, ZIndex = 4 }, xpBack)
+local setHP = grainBar(UDim2.fromOffset(330, 18), UDim2.new(0.5, 0, 0, 0), Color3.fromRGB(226, 34, 34), Color3.fromRGB(120, 10, 14), 3, 13)
+local setEN = grainBar(UDim2.fromOffset(268, 16), UDim2.new(0.5, 0, 0, 26), Color3.fromRGB(70, 104, 230), Color3.fromRGB(26, 44, 150), 9, 12)
+-- little silver struts linking the two bars
+for _, x in { -0.3, -0.18, 0.18, 0.3 } do
+	local strut = new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Size = UDim2.fromOffset(2, 8), Position = UDim2.new(0.5 + x * 0.55, 0, 0, 19),
+		BackgroundColor3 = Color3.fromRGB(150, 150, 158), BorderSizePixel = 0, ZIndex = 2 }, status)
+end
 
--- medallion portrait
-local ring = new("Frame", { Size = UDim2.fromOffset(112, 112), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 4 }, panel)
-corner(ring, UDim.new(1, 0)); silverGrad(ring, 30)
-new("UIStroke", { Thickness = 2, Color = C.ink }, ring)
-local disc = new("CanvasGroup", { Size = UDim2.new(1, -10, 1, -10), Position = UDim2.fromOffset(5, 5), BackgroundColor3 = Color3.new(1, 1, 1),
-	BorderSizePixel = 0, ZIndex = 5 }, ring)
-corner(disc, UDim.new(1, 0))
-new("UIGradient", { Rotation = 120, Color = ColorSequence.new(Color3.fromRGB(64, 64, 74), Color3.fromRGB(12, 12, 16)) }, disc)
-local view = new("ViewportFrame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Ambient = Color3.fromRGB(150, 150, 160),
-	LightColor = Color3.fromRGB(255, 250, 240), LightDirection = Vector3.new(-0.4, -0.6, -1), ZIndex = 5 }, disc)
-new("UIStroke", { Thickness = 1, Color = C.ink, Transparency = 0.3 }, disc)
-
--- level coin on the ring's lower right
-local coin = new("Frame", { Size = UDim2.fromOffset(32, 32), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(96, 94),
-	BackgroundColor3 = C.ink, BorderSizePixel = 0, ZIndex = 9 }, panel)
-corner(coin, UDim.new(1, 0)); silverStroke(coin, 2)
-local lvlNum = text(coin, { Size = UDim2.fromScale(1, 1), TextSize = 18, Text = "1", ZIndex = 12 })
+RunService.RenderStepped:Connect(function()
+	local t = os.clock()
+	for _, w in wisps do
+		local drift = math.sin(t * w.sp + w.ph)
+		w.f.Position = UDim2.new(w.x + drift * 0.012, 0, 0, 9 + w.y + math.cos(t * w.sp * 0.7 + w.ph) * 3)
+		w.f.BackgroundTransparency = w.base + drift * 0.08
+	end
+end)
 
 -- level-up popup
 local popup = text(gui, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.28), Size = UDim2.fromOffset(600, 70),
@@ -210,33 +218,6 @@ player:GetAttributeChangedSignal("Level"):Connect(function()
 	end
 	lastLevel = lvl
 end)
-
--- portrait copy of the avatar, framed on the top half
-local function buildPortrait(char)
-	view:ClearAllChildren()
-	local vcam = new("Camera", { FieldOfView = 30 }, view)
-	view.CurrentCamera = vcam
-	char:WaitForChild("Head", 5)
-	task.wait(0.6)
-	local was = char.Archivable
-	char.Archivable = true
-	local copy = char:Clone()
-	char.Archivable = was
-	if not copy then return end
-	for _, d in copy:GetDescendants() do
-		if d:IsA("BaseScript") or d:IsA("Highlight") or d:IsA("Sound") or d:IsA("ParticleEmitter") or d:IsA("BindableEvent") then d:Destroy() end
-	end
-	local hum = copy:FindFirstChildOfClass("Humanoid")
-	if hum then hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end
-	if not copy:FindFirstChild("HumanoidRootPart") then copy:Destroy() return end
-	copy:PivotTo(CFrame.new())
-	copy.Parent = view
-	local head = copy:FindFirstChild("Head")
-	local focus = head and (head.Position + Vector3.new(0, -0.55, 0)) or Vector3.new(0, 1, 0)
-	vcam.CFrame = CFrame.lookAt(focus + Vector3.new(-1.7, 0.6, -5.4), focus)
-end
-player.CharacterAdded:Connect(function(c) task.spawn(buildPortrait, c) end)
-if player.Character then task.spawn(buildPortrait, player.Character) end
 
 -- ------------------------------------------------------------ skill bar
 local SKILLS = {
@@ -307,9 +288,6 @@ RunService.RenderStepped:Connect(function(dt)
 	local lvl, xp = player:GetAttribute("Level") or 1, player:GetAttribute("XP") or 0
 	setHP(hp / maxHp, string.format("%d/%d", math.ceil(hp), maxHp), dt)
 	setEN(en / maxEn, string.format("%d/%d", math.floor(en), maxEn), dt)
-	xpFill.Size = UDim2.fromScale(math.clamp(xp / (100 * lvl), 0, 1), 1)
-	lvlNum.Text = tostring(lvl)
-	lvlLabel.Text = string.format("Lv. %d  %d%%", lvl, math.floor(xp / (100 * lvl) * 100))
 	local now = os.clock()
 	for _, s in slots do
 		local id = s.def.id
