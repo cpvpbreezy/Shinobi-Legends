@@ -10,10 +10,10 @@ local player = Players.LocalPlayer
 local deployRemote = ReplicatedStorage:WaitForChild("ShinobiDeploy")
 
 local CLANS = {
-	{ name = "Ember Clan", color = Color3.fromRGB(205, 52, 40), glyph = "火", text = "Fire-born fighters. Hit hard, chase harder, and never back down from a duel." },
-	{ name = "Tide Clan", color = Color3.fromRGB(40, 110, 215), glyph = "水", text = "Calm and patient. Masters of tempo who wear enemies down." },
-	{ name = "Storm Clan", color = Color3.fromRGB(230, 190, 40), glyph = "雷", text = "Lightning-quick assassins. In and out before you see them." },
-	{ name = "Stone Clan", color = Color3.fromRGB(140, 100, 64), glyph = "土", text = "Unbreakable guardians. They hold the line so others can strike." },
+	{ name = "Uchiha", color = Color3.fromRGB(190, 30, 36), glyph = "写", text = "Masters of fire and the eye. Read every move before it lands." },
+	{ name = "Hyuga", color = Color3.fromRGB(176, 160, 220), glyph = "眼", text = "Gentle Fist fighters. Precise strikes that leave no opening." },
+	{ name = "Uzumaki", color = Color3.fromRGB(236, 112, 30), glyph = "渦", text = "Endless chakra and iron will. They never stay down." },
+	{ name = "Senju", color = Color3.fromRGB(64, 150, 70), glyph = "木", text = "Founders of the village. Unshakable guardians of their allies." },
 }
 local FONT = Enum.Font.SourceSansBold
 local FONT_BODY = Enum.Font.SourceSans

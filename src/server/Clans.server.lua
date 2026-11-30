@@ -4,10 +4,10 @@ local Teams = game:GetService("Teams")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local CLANS = {
-	{ name = "Ember Clan", color = BrickColor.new("Really red") },
-	{ name = "Tide Clan", color = BrickColor.new("Bright blue") },
-	{ name = "Storm Clan", color = BrickColor.new("New Yeller") },
-	{ name = "Stone Clan", color = BrickColor.new("Brown") },
+	{ name = "Uchiha", color = BrickColor.new("Really red") },
+	{ name = "Hyuga", color = BrickColor.new("Lavender") },
+	{ name = "Uzumaki", color = BrickColor.new("Neon orange") },
+	{ name = "Senju", color = BrickColor.new("Lime green") },
 }
 local byName = {}
 for _, c in CLANS do
