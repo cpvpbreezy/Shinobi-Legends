@@ -469,6 +469,7 @@ local SKILLS = {
 	Dash = dash,
 	Slide = function() if state.running then crouchOrSlide() end end,
 	Charge = function() task.spawn(charge) end,
+	Combo = function() m1() end,
 }
 -- HUD skill slots fire this when clicked
 local cast = Instance.new("BindableEvent")
@@ -476,7 +477,7 @@ cast.Name = "ShinobiCast"
 cast.Parent = player
 cast.Event:Connect(function(skill) if SKILLS[skill] then SKILLS[skill]() end end)
 local NUMBER_KEYS = { [Enum.KeyCode.One] = "Rasengan", [Enum.KeyCode.Two] = "Substitution", [Enum.KeyCode.Three] = "Dash",
-	[Enum.KeyCode.Four] = "Slide", [Enum.KeyCode.Five] = "Charge", [Enum.KeyCode.R] = "Charge" }
+	[Enum.KeyCode.Four] = "Slide", [Enum.KeyCode.Five] = "Charge", [Enum.KeyCode.R] = "Charge", [Enum.KeyCode.Six] = "Combo" }
 
 UIS.InputBegan:Connect(function(input, gp)
 	if gp or not player:GetAttribute("Deployed") then return end
