@@ -30,6 +30,46 @@ local POSES = {
 	rasengan = { Torso = R(-12, -20, 0), Head = R(0, 15, 0), ["Right Arm"] = R(90, 0, 5), ["Left Arm"] = R(-40, 0, -10) },
 }
 
+-- M1 combo: right jab, left jab, high kick, uppercut finisher. Keys = { time, pose } in parent space.
+local GUARD = { ["Right Arm"] = R(70, 0, 25), ["Left Arm"] = R(75, 0, -25), Head = R(-4) }
+local function withGuard(t) local o = table.clone(GUARD) for k, v in t do o[k] = v end return o end
+local M1 = {
+	{ len = 0.32, keys = { -- right jab
+		{ 0.00, withGuard({ Torso = R(-4, -18, 0), ["Right Arm"] = R(45, 0, 30) }) },
+		{ 0.08, withGuard({ Torso = R(-10, 28, 0), Head = R(0, -18, 0), ["Right Arm"] = R(96, -22, 0) }) },
+		{ 0.32, withGuard({}) } } },
+	{ len = 0.32, keys = { -- left jab
+		{ 0.00, withGuard({ Torso = R(-4, 18, 0), ["Left Arm"] = R(45, 0, -30) }) },
+		{ 0.08, withGuard({ Torso = R(-10, -28, 0), Head = R(0, 18, 0), ["Left Arm"] = R(96, 22, 0) }) },
+		{ 0.32, withGuard({}) } } },
+	{ len = 0.42, keys = { -- high kick
+		{ 0.00, withGuard({ Torso = R(8, 10, 0), ["Right Leg"] = R(65, 0, 0), ["Left Leg"] = R(-6) }) },
+		{ 0.11, withGuard({ Torso = R(20, -22, 10), Head = R(-12, 15, 0), ["Right Leg"] = R(100, 0, 22), ["Left Leg"] = R(-10, 0, -4),
+			["Right Arm"] = R(30, 0, 50), ["Left Arm"] = R(60, 0, -40) }) },
+		{ 0.22, withGuard({ Torso = R(14, -16, 6), ["Right Leg"] = R(80, 0, 15) }) },
+		{ 0.42, withGuard({}) } } },
+	{ len = 0.5, keys = { -- uppercut finisher
+		{ 0.00, withGuard({ Torso = R(-18, -35, 0), ["Right Arm"] = R(-35, 0, 25), ["Right Leg"] = R(-10), ["Left Leg"] = R(20) }) },
+		{ 0.13, withGuard({ Torso = R(-2, 45, 0), Head = R(10, -25, 0), ["Right Arm"] = R(160, -30, 0), ["Right Leg"] = R(5), ["Left Leg"] = R(-15) }) },
+		{ 0.26, withGuard({ Torso = R(-4, 38, 0), ["Right Arm"] = R(150, -25, 0) }) },
+		{ 0.5, withGuard({}) } } },
+}
+local function sampleAttack(keys, t)
+	for i = 1, #keys - 1 do
+		local a, b = keys[i], keys[i + 1]
+		if t < b[1] or i == #keys - 1 then
+			local u = math.clamp((t - a[1]) / (b[1] - a[1]), 0, 1)
+			u = i == 1 and (1 - (1 - u) ^ 3) or u * u * (3 - 2 * u) -- snappy strike, smooth recovery
+			local out = {}
+			for joint in MOTORS do
+				local ca, cb = a[2][joint], b[2][joint]
+				if ca or cb then out[joint] = (ca or CFrame.identity):Lerp(cb or CFrame.identity, u) end
+			end
+			return out
+		end
+	end
+end
+
 -- ---------------------------------------------------------------- clips
 local Pack = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PackAnims"))
 local EASE = { Linear = Enum.EasingStyle.Linear, Cubic = Enum.EasingStyle.Cubic, CubicV2 = Enum.EasingStyle.Cubic,
@@ -67,6 +107,7 @@ local joints = {}
 local mix = {}       -- clip name -> { w = weight, t = time }
 local action = nil   -- one-shot that overrides movement: { name, t, until }
 local land, overlayW, lastPose = 0, 0, nil
+local attack, attackW, lastAtk = nil, 0, nil
 
 local function play(name, duration)
 	action = { name = name, stop = os.clock() + (duration or CLIPS[name].length) }
@@ -147,7 +188,7 @@ RunService.PreSimulation:Connect(function(dt)
 	player:SetAttribute("MaxEnergy", maxE)
 
 	if not state.busy and not state.dead then
-		hum.WalkSpeed = state.crouched and CROUCH or (sprinting and RUN or WALK)
+		hum.WalkSpeed = attack and 9 or (state.crouched and CROUCH or (sprinting and RUN or WALK))
 	end
 	local vel = root.AssemblyLinearVelocity
 	local flat = Vector3.new(vel.X, 0, vel.Z)
@@ -196,6 +237,14 @@ RunService.PreSimulation:Connect(function(dt)
 	land *= math.exp(-8 * dt)
 	overlayW += (((state.busy and state.pose) and 1 or 0) - overlayW) * (1 - math.exp(-16 * dt))
 	if state.pose then lastPose = state.pose end
+	local atkPose
+	if attack then
+		local t = os.clock() - attack.t0
+		if t >= attack.len then attack = nil else atkPose = sampleAttack(attack.keys, t) end
+	end
+	attackW += ((atkPose and 1 or 0) - attackW) * (1 - math.exp(-30 * dt))
+	if atkPose then lastAtk = atkPose end
+	local lunge = CLIPS["Dash Forward"] and CLIPS["Dash Forward"].tracks.Torso
 
 	for joint, j in joints do
 		local cf, acc = nil, 0
@@ -210,6 +259,11 @@ RunService.PreSimulation:Connect(function(dt)
 		-- landing: a short dip that springs back
 		if land > 0.01 and joint == "Torso" then
 			cf = toLocal(j.c0, R(-7 * land, 0, 0, -0.25 * land)) * cf
+		end
+		-- M1: the pack's dash-forward lean as a base, strike pose on top
+		if attackW > 0.002 and lastAtk then
+			if joint == "Torso" and lunge then cf = cf:Lerp(sampleTrack(lunge, 0.15), 0.35 * attackW) end
+			if lastAtk[joint] then cf = cf:Lerp(toLocal(j.c0, lastAtk[joint]), attackW) end
 		end
 		local pose = lastPose and POSES[lastPose]
 		if pose and pose[joint] and overlayW > 0.002 then cf = cf:Lerp(toLocal(j.c0, pose[joint]), overlayW) end
@@ -390,6 +444,25 @@ local function charge()
 	state.pose, state.busy = nil, false
 end
 
+-- ---------------------------------------------------------------- M1 combo (left click)
+local m1Remote = ReplicatedStorage:WaitForChild("ShinobiM1", 10)
+local combo, lastM1, nextM1 = 0, 0, 0
+local function m1()
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local now = os.clock()
+	if not root or state.busy or state.dead or now < nextM1 then return end
+	if now - lastM1 > 0.9 then combo = 0 end
+	combo = combo % #M1 + 1
+	lastM1 = now
+	local clip = M1[combo]
+	attack = { keys = clip.keys, t0 = now, len = clip.len }
+	nextM1 = now + (combo == #M1 and 0.8 or clip.len * 0.85)
+	local look = root.CFrame.LookVector
+	push(root, Vector3.new(look.X, 0, look.Z).Unit, combo == #M1 and 22 or 14, 0.12)
+	if m1Remote then m1Remote:FireServer(combo) end
+end
+
 local SKILLS = {
 	Rasengan = function() task.spawn(rasengan) end,
 	Substitution = function() task.spawn(substitution) end,
@@ -407,6 +480,10 @@ local NUMBER_KEYS = { [Enum.KeyCode.One] = "Rasengan", [Enum.KeyCode.Two] = "Sub
 
 UIS.InputBegan:Connect(function(input, gp)
 	if gp then return end
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		m1()
+		return
+	end
 	if input.KeyCode == Enum.KeyCode.LeftShift then
 		state.running = true
 	elseif input.KeyCode == Enum.KeyCode.C then
