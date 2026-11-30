@@ -101,6 +101,18 @@ local function setup(char)
 	mix["Stylized Idle 1"] = { w = 1, t = 0 }
 end
 
+-- ---------------------------------------------------------------- energy (shown by HUD.client via player attributes)
+local energy, lastSpend = 100, 0
+local function maxEnergy() return 100 + ((player:GetAttribute("Level") or 1) - 1) * 10 end
+local function spend(cost)
+	if energy < cost then return false end
+	energy -= cost
+	lastSpend = os.clock()
+	return true
+end
+local xpRemote = ReplicatedStorage:WaitForChild("ShinobiXP", 10)
+local function jutsuXP() if xpRemote then xpRemote:FireServer() end end
+
 -- parent-space offset -> joint Transform space
 local function toLocal(c0, cf)
 	return c0:Inverse() * CFrame.new(c0.Position) * cf * c0.Rotation
@@ -112,8 +124,21 @@ RunService.PreSimulation:Connect(function(dt)
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not (hum and root) or not next(joints) then return end
 
+	-- energy: sprinting drains it, resting refills it (after a short pause)
+	local moving = hum.MoveDirection.Magnitude > 0.1
+	local sprinting = state.running and moving and not state.crouched and energy > 0
+	local maxE = maxEnergy()
+	if sprinting then
+		energy = math.max(0, energy - 9 * dt)
+		lastSpend = os.clock()
+	elseif os.clock() - lastSpend > 0.8 then
+		energy = math.min(maxE, energy + (moving and 12 or 22) * dt)
+	end
+	player:SetAttribute("Energy", energy)
+	player:SetAttribute("MaxEnergy", maxE)
+
 	if not state.busy and not state.dead then
-		hum.WalkSpeed = state.crouched and CROUCH or (state.running and RUN or WALK)
+		hum.WalkSpeed = state.crouched and CROUCH or (sprinting and RUN or WALK)
 	end
 	local vel = root.AssemblyLinearVelocity
 	local flat = Vector3.new(vel.X, 0, vel.Z)
@@ -131,7 +156,7 @@ RunService.PreSimulation:Connect(function(dt)
 		if speed < 0.6 then want["Crouch Idle"] = 1 else want["Crouch Walk"] = 1; rate["Crouch Walk"] = speed / CROUCH end
 	elseif speed < 0.6 then
 		want["Stylized Idle 1"] = 1
-	elseif state.running and speed > WALK + 2 then
+	elseif sprinting and speed > WALK + 2 then
 		want["Stylized Run 1"] = 1; rate["Stylized Run 1"] = speed / RUN
 	else
 		-- direction-aware walking: blend forward / back / strafe by where you're moving relative to facing
@@ -208,6 +233,7 @@ local function dash()
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not (hum and root) or state.busy or state.dead or os.clock() - lastDash < 0.8 then return end
+	if not spend(15) then return end
 	lastDash = os.clock()
 	local move = hum.MoveDirection
 	local dir = move.Magnitude > 0.1 and move.Unit or root.CFrame.LookVector
@@ -223,7 +249,7 @@ local function crouchOrSlide()
 	if not root or state.busy or state.dead then return end
 	local v = root.AssemblyLinearVelocity
 	local flat = Vector3.new(v.X, 0, v.Z)
-	if state.running and flat.Magnitude > RUN - 6 and not state.crouched then
+	if state.running and flat.Magnitude > RUN - 6 and not state.crouched and spend(10) then
 		play("Slide", 0.75)
 		push(root, flat.Unit, 48, 0.75)
 	else
@@ -266,6 +292,8 @@ local function rasengan()
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	local hand = char and (char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm"))
 	if state.busy or not (hum and root and hand) or hum.Health <= 0 then return end
+	if not spend(35) then return end
+	jutsuXP()
 	state.busy = true
 	hum.WalkSpeed = 4
 	-- three quick hand seals with chakra pulses
@@ -317,6 +345,8 @@ local function substitution()
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if state.busy or not root then return end
+	if not spend(25) then return end
+	jutsuXP()
 	state.busy, state.pose = true, "sign"
 	task.wait(0.2)
 	smoke(root.Position, 10)
@@ -350,9 +380,9 @@ end)
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn = "ShinobiHUD", false
 local lbl = Instance.new("TextLabel")
-lbl.Size, lbl.Position = UDim2.new(0, 360, 0, 78), UDim2.new(0, 16, 1, -94)
+lbl.Size, lbl.Position = UDim2.new(0, 330, 0, 58), UDim2.new(0, 16, 0, 16)
 lbl.BackgroundColor3, lbl.BackgroundTransparency = Color3.new(0, 0, 0), 0.4
-lbl.TextColor3, lbl.Font, lbl.TextSize = Color3.fromRGB(255, 170, 60), Enum.Font.GothamBold, 16
+lbl.TextColor3, lbl.Font, lbl.TextSize = Color3.fromRGB(255, 170, 60), Enum.Font.GothamBold, 13
 lbl.Text = "SHINOBI LEGENDS\nShift Sprint   C Crouch/Slide   F Dash\nE Rasengan   Q Substitution"
 Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 8)
 lbl.Parent = gui
