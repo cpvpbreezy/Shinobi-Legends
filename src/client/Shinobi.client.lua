@@ -38,27 +38,23 @@ local POSES = {
 	rasengan = { root = R(-12,-20,0), neck = R(0,15,0), rs = R(90,0,5), ls = R(-30), re = R(10) },
 }
 
--- ninja run: keyframed cycle (time 0..1), sampled with smooth interpolation and looped
-local RUN_KEYS = {
-	{ t = 0.00, rh = R(55), rk = R(-20), lh = R(-45), lk = R(-80), root = R(-28,0,0,-0.15) },
-	{ t = 0.25, rh = R(15), rk = R(-10), lh = R(10),  lk = R(-110), root = R(-30,0,0,0.25) },
-	{ t = 0.50, rh = R(-45), rk = R(-80), lh = R(55), lk = R(-20), root = R(-28,0,0,-0.15) },
-	{ t = 0.75, rh = R(10),  rk = R(-110), lh = R(15), lk = R(-10), root = R(-30,0,0,0.25) },
-	{ t = 1.00, rh = R(55), rk = R(-20), lh = R(-45), lk = R(-80), root = R(-28,0,0,-0.15) },
-}
-local RUN_STATIC = { waist = R(-6), neck = R(30), rs = R(-80,0,8), ls = R(-80,0,-8), re = R(-10), le = R(-10) }
-local RUN_RATE = 1.9 -- cycles per second
+-- ninja run: authored in Blender (blender/ninja_run.py) and exported as baked frames
+local NinjaRun = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("NinjaRun"))
+local RUN_FRAMES = {}
+for i, fr in NinjaRun.frames do
+	local t = {}
+	for role, v in fr do t[role] = R(v[1], v[2], v[3], v[4]) end
+	RUN_FRAMES[i] = t
+end
+local RUN_RATE = NinjaRun.fps / #RUN_FRAMES -- cycles per second
 
 local function sampleRun(phase, role)
-	for i = 1, #RUN_KEYS - 1 do
-		local a, b = RUN_KEYS[i], RUN_KEYS[i + 1]
-		if phase <= b.t then
-			local u = (phase - a.t) / (b.t - a.t)
-			u = u * u * (3 - 2 * u)
-			return a[role]:Lerp(b[role], u)
-		end
-	end
-	return RUN_KEYS[1][role]
+	local n = #RUN_FRAMES
+	local f = phase * n
+	local i = math.floor(f)
+	local a, b = RUN_FRAMES[i % n + 1][role], RUN_FRAMES[(i + 1) % n + 1][role]
+	if not a then return nil end
+	return a:Lerp(b, f - i)
 end
 
 local state = { pose = "none", busy = false, running = false }
@@ -74,7 +70,6 @@ local function setup(char)
 		local p = char:WaitForChild(path[1], 5)
 		local m = p and p:WaitForChild(path[2], 5)
 		if m then
-			print("[Shinobi] joint", role, m:GetFullName(), m.ClassName)
 			joints[role] = { motor = m, c0 = m.C0 }
 			current[role] = CFrame.identity
 		end
@@ -109,7 +104,7 @@ RunService.PreSimulation:Connect(function(dt)
 	for role, j in joints do
 		local goal
 		if ninjaRun then
-			goal = RUN_STATIC[role] or (RUN_KEYS[1][role] and sampleRun(phase, role)) or CFrame.identity
+			goal = sampleRun(phase, role) or CFrame.identity
 		else
 			goal = target[role] or CFrame.identity
 		end

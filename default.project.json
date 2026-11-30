@@ -2,6 +2,7 @@
   "name": "ShinobiLegends",
   "tree": {
     "$className": "DataModel",
+    "ReplicatedStorage": { "Shared": { "$path": "src/shared" } },
     "ServerScriptService": { "ShinobiServer": { "$path": "src/server" } },
     "StarterPlayer": {
       "StarterPlayerScripts": { "ShinobiClient": { "$path": "src/client" } }
