@@ -124,56 +124,76 @@ local function ornateBar(parent, size, pos, c1, c2, textSize)
 	end
 end
 
--- ------------------------------------------------------------ bottom-left status panel
-local panel = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 22, 1, -22), Size = UDim2.fromOffset(470, 128),
+-- ------------------------------------------------------------ bottom-left status panel (clean medallion + banner + stacked bars)
+local panel = new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 24, 1, -24), Size = UDim2.fromOffset(440, 112),
 	BackgroundTransparency = 1 }, gui)
 
--- dark backing plate (slanted banner feel via a skewed gradient)
-local plate = new("Frame", { Size = UDim2.new(1, -40, 0, 84), Position = UDim2.fromOffset(52, 26), BackgroundColor3 = Color3.new(1, 1, 1),
+-- banner behind name + bars, fading out to the right
+local banner = new("Frame", { Size = UDim2.fromOffset(360, 78), Position = UDim2.fromOffset(70, 18), BackgroundColor3 = Color3.new(1, 1, 1),
 	BorderSizePixel = 0, ZIndex = 1 }, panel)
-new("UIGradient", { Rotation = 0, Color = ColorSequence.new(C.slate2, C.ink),
-	Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(0.8, 0.25), NumberSequenceKeypoint.new(1, 1) }) }, plate)
+new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(30, 28, 32), Color3.fromRGB(8, 8, 10)),
+	Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.05), NumberSequenceKeypoint.new(0.75, 0.2), NumberSequenceKeypoint.new(1, 1) }) }, banner)
+local topLine = spike(banner, 300, UDim2.new(0, 190, 0, 0), 0, 2)
+local botLine = spike(banner, 300, UDim2.new(0, 190, 1, 0), 0, 2)
+topLine.BackgroundTransparency, botLine.BackgroundTransparency = 0.3, 0.3
 
--- name banner
-local nameBar = new("Frame", { Size = UDim2.fromOffset(250, 24), Position = UDim2.fromOffset(118, 22), BackgroundColor3 = C.ink,
-	BorderSizePixel = 0, ZIndex = 3 }, panel)
-new("UIGradient", { Color = ColorSequence.new(C.slate2, C.ink),
-	Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.85, 0), NumberSequenceKeypoint.new(1, 1) }) }, nameBar)
-spike(nameBar, 230, UDim2.new(0.5, 0, 1, 0), 0, 4)
-text(nameBar, { Size = UDim2.new(1, -16, 1, 0), Position = UDim2.fromOffset(16, 0), TextSize = 21, TextXAlignment = Enum.TextXAlignment.Left,
+text(banner, { Size = UDim2.fromOffset(220, 26), Position = UDim2.fromOffset(52, 4), TextSize = 22, TextXAlignment = Enum.TextXAlignment.Left,
 	Text = player.DisplayName })
-local lvlLabel = text(nameBar, { Size = UDim2.new(1, -16, 1, 0), TextSize = 16, TextXAlignment = Enum.TextXAlignment.Right, Text = "Lv. 1",
-	TextColor3 = Color3.fromRGB(210, 196, 255) })
+local lvlLabel = text(banner, { Size = UDim2.fromOffset(90, 26), Position = UDim2.fromOffset(218, 4), TextSize = 16,
+	TextXAlignment = Enum.TextXAlignment.Right, Text = "Lv. 1", TextColor3 = Color3.fromRGB(205, 195, 240) })
 
-local setHP = ornateBar(panel, UDim2.fromOffset(330, 30), UDim2.fromOffset(122, 54), C.hp1, C.hp2, 19)
-local setEN = ornateBar(panel, UDim2.fromOffset(300, 20), UDim2.fromOffset(122, 92), C.en1, C.en2, 14)
+-- stacked bars in one silver-trimmed frame (health over energy)
+local function plainBar(parent, size, pos, c1, c2, textSize)
+	local trough = new("Frame", { Size = size, Position = pos, BackgroundColor3 = Color3.fromRGB(14, 6, 8), BorderSizePixel = 0,
+		ClipsDescendants = true, ZIndex = 3 }, parent)
+	local trail = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(235, 225, 225), BackgroundTransparency = 0.4,
+		BorderSizePixel = 0, ZIndex = 4 }, trough)
+	local fill = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 5 }, trough)
+	new("UIGradient", { Rotation = 90, Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, c2), ColorSequenceKeypoint.new(0.4, c1), ColorSequenceKeypoint.new(1, c2) }) }, fill)
+	new("Frame", { Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.75, BorderSizePixel = 0, ZIndex = 6 }, fill)
+	local label = text(trough, { Size = UDim2.fromScale(1, 1), TextSize = textSize, Text = "", ZIndex = 9 })
+	local shown, trailK = 1, 1
+	return function(k, value, dt)
+		k = math.clamp(k, 0, 1)
+		shown += (k - shown) * (1 - math.exp(-18 * dt))
+		if trailK < shown then trailK = shown else trailK += (shown - trailK) * (1 - math.exp(-3 * dt)) end
+		fill.Size = UDim2.fromScale(shown, 1)
+		trail.Size = UDim2.fromScale(trailK, 1)
+		trail.Visible = trailK > shown + 0.003
+		label.Text = value
+	end
+end
+local bars = new("Frame", { Size = UDim2.fromOffset(276, 40), Position = UDim2.fromOffset(52, 34), BackgroundColor3 = C.ink,
+	BorderSizePixel = 0, ZIndex = 2 }, banner)
+silverStroke(bars, 1.5)
+local setHP = plainBar(bars, UDim2.new(1, -4, 0, 22), UDim2.fromOffset(2, 2), C.hp1, C.hp2, 16)
+local setEN = plainBar(bars, UDim2.new(1, -4, 0, 12), UDim2.fromOffset(2, 26), C.en1, C.en2, 11)
+-- finial on the bar's tip
+diamond(bars, 12, UDim2.new(1, 0, 0.5, 0), 8)
+spike(bars, 22, UDim2.new(1, 14, 0.5, 0), 0, 7)
 
--- XP sliver under the energy bar
-local xpBack = new("Frame", { Size = UDim2.fromOffset(280, 3), Position = UDim2.fromOffset(132, 118), BackgroundColor3 = C.ink, BorderSizePixel = 0, ZIndex = 3 }, panel)
+-- XP line under the bars
+local xpBack = new("Frame", { Size = UDim2.fromOffset(276, 3), Position = UDim2.fromOffset(52, 79), BackgroundColor3 = C.ink, BorderSizePixel = 0, ZIndex = 3 }, banner)
 local xpFill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.xp, BorderSizePixel = 0, ZIndex = 4 }, xpBack)
 
 -- medallion portrait
-local ring = new("Frame", { Size = UDim2.fromOffset(124, 124), Position = UDim2.fromOffset(0, 2), BackgroundColor3 = Color3.new(1, 1, 1),
-	BorderSizePixel = 0, ZIndex = 4 }, panel)
+local ring = new("Frame", { Size = UDim2.fromOffset(112, 112), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 4 }, panel)
 corner(ring, UDim.new(1, 0)); silverGrad(ring, 30)
 new("UIStroke", { Thickness = 2, Color = C.ink }, ring)
-local disc = new("CanvasGroup", { Size = UDim2.new(1, -12, 1, -12), Position = UDim2.fromOffset(6, 6), BackgroundColor3 = Color3.new(1, 1, 1),
+local disc = new("CanvasGroup", { Size = UDim2.new(1, -10, 1, -10), Position = UDim2.fromOffset(5, 5), BackgroundColor3 = Color3.new(1, 1, 1),
 	BorderSizePixel = 0, ZIndex = 5 }, ring)
 corner(disc, UDim.new(1, 0))
-new("UIGradient", { Rotation = 120, Color = ColorSequence.new(Color3.fromRGB(70, 70, 78), Color3.fromRGB(12, 12, 16)) }, disc)
+new("UIGradient", { Rotation = 120, Color = ColorSequence.new(Color3.fromRGB(64, 64, 74), Color3.fromRGB(12, 12, 16)) }, disc)
 local view = new("ViewportFrame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Ambient = Color3.fromRGB(150, 150, 160),
 	LightColor = Color3.fromRGB(255, 250, 240), LightDirection = Vector3.new(-0.4, -0.6, -1), ZIndex = 5 }, disc)
--- medallion spikes around the ring
-for i = 0, 7 do
-	local a = math.rad(i * 45 + 22.5)
-	local r = 64
-	diamond(panel, i % 2 == 0 and 11 or 8, UDim2.fromOffset(62 + math.cos(a) * r, 64 + math.sin(a) * r), 7)
-end
--- level badge
-local badge = diamond(panel, 34, UDim2.fromOffset(62, 122), 9)
-local lvlNum = text(panel, { Size = UDim2.fromOffset(34, 34), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(62, 121),
-	TextSize = 19, Text = "1", ZIndex = 12 })
-badge.ZIndex = 10
+new("UIStroke", { Thickness = 1, Color = C.ink, Transparency = 0.3 }, disc)
+
+-- level coin on the ring's lower right
+local coin = new("Frame", { Size = UDim2.fromOffset(32, 32), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(96, 94),
+	BackgroundColor3 = C.ink, BorderSizePixel = 0, ZIndex = 9 }, panel)
+corner(coin, UDim.new(1, 0)); silverStroke(coin, 2)
+local lvlNum = text(coin, { Size = UDim2.fromScale(1, 1), TextSize = 18, Text = "1", ZIndex = 12 })
 
 -- level-up popup
 local popup = text(gui, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.28), Size = UDim2.fromOffset(600, 70),
