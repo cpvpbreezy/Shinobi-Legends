@@ -479,7 +479,7 @@ local NUMBER_KEYS = { [Enum.KeyCode.One] = "Rasengan", [Enum.KeyCode.Two] = "Sub
 	[Enum.KeyCode.Four] = "Slide", [Enum.KeyCode.Five] = "Charge", [Enum.KeyCode.R] = "Charge" }
 
 UIS.InputBegan:Connect(function(input, gp)
-	if gp then return end
+	if gp or not player:GetAttribute("Deployed") then return end
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
 		m1()
 		return

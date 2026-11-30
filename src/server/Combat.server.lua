@@ -43,7 +43,9 @@ remote.OnServerEvent:Connect(function(player, combo)
 		for _, part in workspace:GetPartBoundsInBox(box, Vector3.new(5, 5.5, 5.5), params) do
 			local model = part:FindFirstAncestorOfClass("Model")
 			local h = model and model:FindFirstChildOfClass("Humanoid")
-			if h and h.Health > 0 and not hit[h] then
+			local victim = model and Players:GetPlayerFromCharacter(model)
+			local ally = victim and victim.Team ~= nil and victim.Team == player.Team
+			if h and h.Health > 0 and not hit[h] and not ally then
 				hit[h] = true
 				h:TakeDamage(DAMAGE[combo])
 				local troot = model:FindFirstChild("HumanoidRootPart")
