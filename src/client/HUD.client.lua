@@ -150,9 +150,9 @@ local function buildPortrait(char)
 	copy:PivotTo(CFrame.new())
 	copy.Parent = view
 	local head = copy:FindFirstChild("Head")
-	local focus = head and (head.Position + Vector3.new(0, -0.9, 0)) or Vector3.new(0, 1, 0)
+	local focus = head and (head.Position + Vector3.new(0, -0.55, 0)) or Vector3.new(0, 1, 0)
 	-- slightly from the side and above, looking at the chest/face: shows the top half
-	vcam.CFrame = CFrame.lookAt(focus + Vector3.new(-2.6, 0.9, -8.5), focus)
+	vcam.CFrame = CFrame.lookAt(focus + Vector3.new(-1.7, 0.6, -5.4), focus)
 end
 player.CharacterAdded:Connect(function(c) task.spawn(buildPortrait, c) end)
 if player.Character then task.spawn(buildPortrait, player.Character) end
