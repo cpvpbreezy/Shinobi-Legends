@@ -62,7 +62,7 @@ local function sampleTrack(keys, t)
 end
 
 -- ---------------------------------------------------------------- state
-local state = { pose = nil, busy = false, running = false, crouched = false, dead = false }
+local state = { pose = nil, busy = false, running = false, crouched = false, dead = false, charging = false }
 local joints = {}
 local mix = {}       -- clip name -> { w = weight, t = time }
 local action = nil   -- one-shot that overrides movement: { name, t, until }
@@ -97,7 +97,7 @@ local function setup(char)
 		state.dead = true
 		play("Death", 99)
 	end)
-	state.busy, state.running, state.crouched, state.dead, state.pose = false, false, false, false, nil
+	state.busy, state.running, state.crouched, state.dead, state.pose, state.charging = false, false, false, false, nil, false
 	mix["Stylized Idle 1"] = { w = 1, t = 0 }
 end
 
@@ -109,6 +109,12 @@ local function spend(cost)
 	energy -= cost
 	lastSpend = os.clock()
 	return true
+end
+-- cooldowns, read by HUD.client through player attributes ("CD_<skill>" = os.clock() when ready, "CDLen_<skill>")
+local function ready(skill) return os.clock() >= (player:GetAttribute("CD_" .. skill) or 0) end
+local function cooldown(skill, secs)
+	player:SetAttribute("CD_" .. skill, os.clock() + secs)
+	player:SetAttribute("CDLen_" .. skill, secs)
 end
 local xpRemote = ReplicatedStorage:WaitForChild("ShinobiXP", 10)
 local function jutsuXP() if xpRemote then xpRemote:FireServer() end end
@@ -128,7 +134,10 @@ RunService.PreSimulation:Connect(function(dt)
 	local moving = hum.MoveDirection.Magnitude > 0.1
 	local sprinting = state.running and moving and not state.crouched and energy > 0
 	local maxE = maxEnergy()
-	if sprinting then
+	if state.charging then
+		energy = math.min(maxE, energy + 45 * dt)
+		if energy >= maxE then state.charging = false end
+	elseif sprinting then
 		energy = math.max(0, energy - 9 * dt)
 		lastSpend = os.clock()
 	elseif os.clock() - lastSpend > 0.8 then
@@ -157,7 +166,7 @@ RunService.PreSimulation:Connect(function(dt)
 	elseif speed < 0.6 then
 		want["Stylized Idle 1"] = 1
 	elseif sprinting and speed > WALK + 2 then
-		want["Stylized Run 1"] = 1; rate["Stylized Run 1"] = speed / RUN
+		want["Stylized Run 2"] = 1; rate["Stylized Run 2"] = speed / RUN
 	else
 		-- direction-aware walking: blend forward / back / strafe by where you're moving relative to facing
 		local d = root.CFrame:VectorToObjectSpace(flat.Unit)
@@ -233,7 +242,8 @@ local function dash()
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not (hum and root) or state.busy or state.dead or os.clock() - lastDash < 0.8 then return end
-	if not spend(15) then return end
+	if not ready("Dash") or not spend(15) then return end
+	cooldown("Dash", 0.8)
 	lastDash = os.clock()
 	local move = hum.MoveDirection
 	local dir = move.Magnitude > 0.1 and move.Unit or root.CFrame.LookVector
@@ -249,7 +259,8 @@ local function crouchOrSlide()
 	if not root or state.busy or state.dead then return end
 	local v = root.AssemblyLinearVelocity
 	local flat = Vector3.new(v.X, 0, v.Z)
-	if state.running and flat.Magnitude > RUN - 6 and not state.crouched and spend(10) then
+	if state.running and flat.Magnitude > RUN - 6 and not state.crouched and ready("Slide") and spend(10) then
+		cooldown("Slide", 1.5)
 		play("Slide", 0.75)
 		push(root, flat.Unit, 48, 0.75)
 	else
@@ -292,7 +303,8 @@ local function rasengan()
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	local hand = char and (char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm"))
 	if state.busy or not (hum and root and hand) or hum.Health <= 0 then return end
-	if not spend(35) then return end
+	if not ready("Rasengan") or not spend(35) then return end
+	cooldown("Rasengan", 4)
 	jutsuXP()
 	state.busy = true
 	hum.WalkSpeed = 4
@@ -345,7 +357,8 @@ local function substitution()
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if state.busy or not root then return end
-	if not spend(25) then return end
+	if not ready("Substitution") or not spend(25) then return end
+	cooldown("Substitution", 3)
 	jutsuXP()
 	state.busy, state.pose = true, "sign"
 	task.wait(0.2)
@@ -357,6 +370,40 @@ local function substitution()
 	smoke(root.Position, 8)
 	state.pose, state.busy = nil, false
 end
+
+-- Chakra Charge: stand still and channel to refill energy fast (press again to stop)
+local function charge()
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not (root and hum) or state.dead then return end
+	if state.charging then state.charging = false return end
+	if state.busy or not ready("Charge") then return end
+	state.charging, state.busy, state.pose = true, true, "sign"
+	hum.WalkSpeed = 0
+	while state.charging and hum.Health > 0 do
+		chakraFlash(root)
+		task.wait(0.35)
+	end
+	state.charging = false
+	cooldown("Charge", 2)
+	state.pose, state.busy = nil, false
+end
+
+local SKILLS = {
+	Rasengan = function() task.spawn(rasengan) end,
+	Substitution = function() task.spawn(substitution) end,
+	Dash = dash,
+	Slide = function() if state.running then crouchOrSlide() end end,
+	Charge = function() task.spawn(charge) end,
+}
+-- HUD skill slots fire this when clicked
+local cast = Instance.new("BindableEvent")
+cast.Name = "ShinobiCast"
+cast.Parent = player
+cast.Event:Connect(function(skill) if SKILLS[skill] then SKILLS[skill]() end end)
+local NUMBER_KEYS = { [Enum.KeyCode.One] = "Rasengan", [Enum.KeyCode.Two] = "Substitution", [Enum.KeyCode.Three] = "Dash",
+	[Enum.KeyCode.Four] = "Slide", [Enum.KeyCode.Five] = "Charge", [Enum.KeyCode.R] = "Charge" }
 
 UIS.InputBegan:Connect(function(input, gp)
 	if gp then return end
@@ -370,23 +417,13 @@ UIS.InputBegan:Connect(function(input, gp)
 		task.spawn(rasengan)
 	elseif input.KeyCode == Enum.KeyCode.Q then
 		task.spawn(substitution)
+	elseif NUMBER_KEYS[input.KeyCode] then
+		SKILLS[NUMBER_KEYS[input.KeyCode]]()
 	end
 end)
 UIS.InputEnded:Connect(function(input)
 	if input.KeyCode == Enum.KeyCode.LeftShift then state.running = false end
 end)
-
--- controls hint
-local gui = Instance.new("ScreenGui")
-gui.Name, gui.ResetOnSpawn = "ShinobiHUD", false
-local lbl = Instance.new("TextLabel")
-lbl.Size, lbl.Position = UDim2.new(0, 330, 0, 58), UDim2.new(0, 16, 0, 16)
-lbl.BackgroundColor3, lbl.BackgroundTransparency = Color3.new(0, 0, 0), 0.4
-lbl.TextColor3, lbl.Font, lbl.TextSize = Color3.fromRGB(255, 170, 60), Enum.Font.GothamBold, 13
-lbl.Text = "SHINOBI LEGENDS\nShift Sprint   C Crouch/Slide   F Dash\nE Rasengan   Q Substitution"
-Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 8)
-lbl.Parent = gui
-gui.Parent = player:WaitForChild("PlayerGui")
 
 player.CharacterAdded:Connect(setup)
 if player.Character then setup(player.Character) end
