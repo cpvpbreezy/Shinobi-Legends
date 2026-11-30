@@ -206,6 +206,7 @@ end)
 -- level-up popup
 local popup = text(gui, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.28), Size = UDim2.fromOffset(600, 70),
 	TextSize = 56, Text = "", TextTransparency = 1, TextColor3 = Color3.fromRGB(235, 225, 255) })
+popup:FindFirstChildOfClass("UIStroke").Transparency = 1
 local lastLevel = player:GetAttribute("Level") or 1
 player:GetAttributeChangedSignal("Level"):Connect(function()
 	local lvl = player:GetAttribute("Level") or 1
@@ -214,7 +215,12 @@ player:GetAttributeChangedSignal("Level"):Connect(function()
 		popup.TextTransparency = 0
 		popup.Size = UDim2.fromOffset(420, 50)
 		TweenService:Create(popup, TweenInfo.new(0.4, Enum.EasingStyle.Back), { Size = UDim2.fromOffset(600, 70) }):Play()
-		task.delay(1.8, function() TweenService:Create(popup, TweenInfo.new(0.7), { TextTransparency = 1 }):Play() end)
+		local st = popup:FindFirstChildOfClass("UIStroke")
+		if st then st.Transparency = 0.1 end
+		task.delay(1.8, function()
+			TweenService:Create(popup, TweenInfo.new(0.7), { TextTransparency = 1 }):Play()
+			if st then TweenService:Create(st, TweenInfo.new(0.7), { Transparency = 1 }):Play() end
+		end)
 	end
 	lastLevel = lvl
 end)
