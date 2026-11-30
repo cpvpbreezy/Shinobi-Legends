@@ -144,7 +144,7 @@ local home = page("HOME")
 heading(home, "WELCOME, SHINOBI", "Train your body, master your jutsu and rise through the ranks. Pick a clan under PLAY to enter the village.")
 label(home, { Position = UDim2.fromOffset(0, 120), Size = UDim2.fromOffset(700, 200), TextSize = 19, Font = FONT_BODY, TextWrapped = true,
 	TextYAlignment = Enum.TextYAlignment.Top, TextColor3 = Color3.fromRGB(225, 228, 235),
-	Text = "WHAT'S NEW\n•  Four clans to fight for\n•  4-hit M1 combo with a launching finisher\n•  Rasengan, Substitution, Dash, Slide and Chakra Charge\n•  Levels: every level adds health and energy" })
+	Text = "WHAT'S NEW\n•  Fight for the Uchiha, Hyuga, Uzumaki or Senju\n•  4-hit M1 combo with a launching finisher\n•  Rasengan, Substitution, Dash, Slide and Chakra Charge\n•  Levels: every level adds health and energy" })
 
 -- STORE
 local store = page("STORE")
