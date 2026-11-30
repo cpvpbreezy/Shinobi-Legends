@@ -12,26 +12,63 @@ local A = CFrame.Angles
 
 local WALK, RUN = 16, 34
 
--- joint per role for R15 / R6
+-- joint per role for R15 / R6 ({part, motor})
 local JOINTS = {
-	R15 = { waist = {"UpperTorso","Waist"}, neck = {"Head","Neck"}, rs = {"RightUpperArm","RightShoulder"}, ls = {"LeftUpperArm","LeftShoulder"} },
-	R6 = { waist = {"HumanoidRootPart","RootJoint"}, neck = {"Torso","Neck"}, rs = {"Torso","Right Shoulder"}, ls = {"Torso","Left Shoulder"} },
+	R15 = {
+		root = {"LowerTorso","Root"}, waist = {"UpperTorso","Waist"}, neck = {"Head","Neck"},
+		rs = {"RightUpperArm","RightShoulder"}, ls = {"LeftUpperArm","LeftShoulder"},
+		re = {"RightLowerArm","RightElbow"}, le = {"LeftLowerArm","LeftElbow"},
+		rh = {"RightUpperLeg","RightHip"}, lh = {"LeftUpperLeg","LeftHip"},
+		rk = {"RightLowerLeg","RightKnee"}, lk = {"LeftLowerLeg","LeftKnee"},
+	},
+	R6 = {
+		root = {"HumanoidRootPart","RootJoint"}, neck = {"Torso","Neck"},
+		rs = {"Torso","Right Shoulder"}, ls = {"Torso","Left Shoulder"},
+		rh = {"Torso","Right Hip"}, lh = {"Torso","Left Hip"},
+	},
 }
 
--- pose offsets applied on top of each joint's original C0
+-- Rotations are in the parent part's space (x>0 swings a limb forward), so R15 and R6 behave alike.
+local function R(x, y, z, py) return CFrame.new(0, py or 0, 0) * A(rad(x), rad(y or 0), rad(z or 0)) end
+
+-- static poses
 local POSES = {
 	none = {},
-	run = { waist = A(rad(-32),0,0), neck = A(rad(22),0,0), rs = A(rad(-75),0,rad(10)), ls = A(rad(-75),0,rad(-10)) },
-	sign = { waist = A(rad(-5),0,0), neck = A(rad(-10),0,0), rs = A(rad(80),rad(-35),rad(-30)), ls = A(rad(80),rad(35),rad(30)) },
-	rasengan = { waist = A(rad(-15),rad(-20),0), neck = A(0,rad(15),0), rs = A(rad(90),0,rad(5)), ls = A(rad(-30),0,0) },
+	sign = { root = R(-5,0,0), neck = R(-10), rs = R(80,-35,-30), ls = R(80,35,30), re = R(40), le = R(40) },
+	rasengan = { root = R(-12,-20,0), neck = R(0,15,0), rs = R(90,0,5), ls = R(-30), re = R(10) },
 }
+
+-- ninja run: keyframed cycle (time 0..1), sampled with smooth interpolation and looped
+local RUN_KEYS = {
+	{ t = 0.00, rh = R(55), rk = R(-20), lh = R(-45), lk = R(-80), root = R(-28,0,0,-0.15) },
+	{ t = 0.25, rh = R(15), rk = R(-10), lh = R(10),  lk = R(-110), root = R(-30,0,0,0.25) },
+	{ t = 0.50, rh = R(-45), rk = R(-80), lh = R(55), lk = R(-20), root = R(-28,0,0,-0.15) },
+	{ t = 0.75, rh = R(10),  rk = R(-110), lh = R(15), lk = R(-10), root = R(-30,0,0,0.25) },
+	{ t = 1.00, rh = R(55), rk = R(-20), lh = R(-45), lk = R(-80), root = R(-28,0,0,-0.15) },
+}
+local RUN_STATIC = { waist = R(-6), neck = R(30), rs = R(-80,0,8), ls = R(-80,0,-8), re = R(-10), le = R(-10) }
+local RUN_RATE = 1.9 -- cycles per second
+
+local function sampleRun(phase, role)
+	for i = 1, #RUN_KEYS - 1 do
+		local a, b = RUN_KEYS[i], RUN_KEYS[i + 1]
+		if phase <= b.t then
+			local u = (phase - a.t) / (b.t - a.t)
+			u = u * u * (3 - 2 * u)
+			return a[role]:Lerp(b[role], u)
+		end
+	end
+	return RUN_KEYS[1][role]
+end
 
 local state = { pose = "none", busy = false, running = false }
 local joints, current = {}, {}
+local animate, phase = nil, 0
 
 local function setup(char)
 	joints, current = {}, {}
 	local hum = char:WaitForChild("Humanoid")
+	animate = char:WaitForChild("Animate", 5)
 	local map = hum.RigType == Enum.HumanoidRigType.R15 and JOINTS.R15 or JOINTS.R6
 	for role, path in map do
 		local p = char:WaitForChild(path[1], 5)
@@ -44,21 +81,41 @@ local function setup(char)
 	state.busy, state.running, state.pose = false, false, "none"
 end
 
+-- while ninja-running, mute Roblox's default animations so the custom cycle owns the body
+local muted = false
+local function setMuted(hum, on)
+	if on == muted then return end
+	muted = on
+	if animate then animate.Disabled = on end
+	if on then
+		local animator = hum:FindFirstChildOfClass("Animator")
+		if animator then for _, tr in animator:GetPlayingAnimationTracks() do tr:Stop(0.15) end end
+		for _, j in joints do j.motor.Transform = CFrame.identity end
+	end
+end
+
 RunService.RenderStepped:Connect(function(dt)
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not hum then return end
 	local moving = hum.MoveDirection.Magnitude > 0.1
-	local pose = state.busy and state.pose or ((state.running and moving) and "run" or "none")
+	local ninjaRun = not state.busy and state.running and moving and hum.FloorMaterial ~= Enum.Material.Air
 	if not state.busy then hum.WalkSpeed = state.running and RUN or WALK end
-	local target = POSES[pose]
-	local a = 1 - math.exp(-14 * dt)
-	local t = os.clock()
+	setMuted(hum, ninjaRun)
+	if ninjaRun then phase = (phase + dt * RUN_RATE) % 1 end
+	local target = POSES[state.busy and state.pose or "none"]
+	local a = 1 - math.exp(-(ninjaRun and 22 or 14) * dt)
 	for role, j in joints do
-		local goal = target[role] or CFrame.identity
-		if pose == "run" and role == "waist" then goal = goal * A(0, 0, math.sin(t * 18) * rad(4)) end
+		local goal
+		if ninjaRun then
+			goal = RUN_STATIC[role] or (RUN_KEYS[1][role] and sampleRun(phase, role)) or CFrame.identity
+		else
+			goal = target[role] or CFrame.identity
+		end
 		current[role] = current[role]:Lerp(goal, a)
-		j.motor.C0 = j.c0 * current[role]
+		local c0 = j.c0
+		j.motor.C0 = CFrame.new(c0.Position) * current[role] * c0.Rotation
+		if muted then j.motor.Transform = CFrame.identity end
 	end
 end)
 
