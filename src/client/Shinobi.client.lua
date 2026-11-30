@@ -74,6 +74,7 @@ local function setup(char)
 		local p = char:WaitForChild(path[1], 5)
 		local m = p and p:WaitForChild(path[2], 5)
 		if m then
+			print("[Shinobi] joint", role, m:GetFullName(), m.ClassName)
 			joints[role] = { motor = m, c0 = m.C0 }
 			current[role] = CFrame.identity
 		end
@@ -94,14 +95,14 @@ local function setMuted(hum, on)
 	end
 end
 
-RunService.RenderStepped:Connect(function(dt)
+RunService.PreSimulation:Connect(function(dt)
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not hum then return end
 	local moving = hum.MoveDirection.Magnitude > 0.1
 	local ninjaRun = not state.busy and state.running and moving and hum.FloorMaterial ~= Enum.Material.Air
 	if not state.busy then hum.WalkSpeed = state.running and RUN or WALK end
-	setMuted(hum, ninjaRun)
+	setMuted(hum, ninjaRun or state.busy)
 	if ninjaRun then phase = (phase + dt * RUN_RATE) % 1 end
 	local target = POSES[state.busy and state.pose or "none"]
 	local a = 1 - math.exp(-(ninjaRun and 22 or 14) * dt)
@@ -113,9 +114,10 @@ RunService.RenderStepped:Connect(function(dt)
 			goal = target[role] or CFrame.identity
 		end
 		current[role] = current[role]:Lerp(goal, a)
+		-- offset is in parent space; convert into the joint's C0 frame and layer on the animator's pose
 		local c0 = j.c0
-		j.motor.C0 = CFrame.new(c0.Position) * current[role] * c0.Rotation
-		if muted then j.motor.Transform = CFrame.identity end
+		local local_ = c0:Inverse() * CFrame.new(c0.Position) * current[role] * c0.Rotation
+		if muted then j.motor.Transform = local_ else current[role] = CFrame.identity end
 	end
 end)
 
