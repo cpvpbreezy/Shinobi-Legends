@@ -5,6 +5,7 @@
     "ReplicatedStorage": { "Shared": { "$path": "src/shared" } },
     "ServerScriptService": { "ShinobiServer": { "$path": "src/server" } },
     "StarterPlayer": {
+      "$properties": { "GameSettingsAvatar": "R6" },
       "StarterPlayerScripts": { "ShinobiClient": { "$path": "src/client" } }
     },
     "Lighting": { "$properties": { "ClockTime": 16.5 } },
