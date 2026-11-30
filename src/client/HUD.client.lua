@@ -144,7 +144,7 @@ local HP_X, HP_Y, HP_W, HP_H = 12, 40, 322, 18
 local EN_X, EN_Y, EN_W, EN_H = 49, 66, 257, 18
 
 -- smoke: a cloud of soft dark specks hugging the top of the health bar and spilling past its ends
-for _ = 1, 420 do
+for _ = 1, 950 do
 	local u = rng:NextNumber()
 	local x = HP_X - 10 + u * (HP_W + 22)
 	local edge = math.min(u, 1 - u) -- thinner toward the ends
@@ -153,7 +153,7 @@ for _ = 1, 420 do
 	local s = rng:NextInteger(2, 5)
 	local dot = new("Frame", { Size = UDim2.fromOffset(s, s), Position = UDim2.fromOffset(x, y), BorderSizePixel = 0, ZIndex = 1,
 		BackgroundColor3 = Color3.fromRGB(rng:NextInteger(20, 70), rng:NextInteger(20, 70), rng:NextInteger(20, 70)),
-		BackgroundTransparency = math.clamp(0.25 + up / 22 + rng:NextNumber(0, 0.35), 0.2, 0.95) }, status)
+		BackgroundTransparency = math.clamp(0.1 + up / 26 + rng:NextNumber(0, 0.3), 0.08, 0.92) }, status)
 	if s > 3 then corner(dot, UDim.new(1, 0)) end
 end
 -- wisps past the bar ends
