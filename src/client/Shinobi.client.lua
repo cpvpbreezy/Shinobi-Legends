@@ -1,6 +1,7 @@
--- Shinobi Legends: R6 animation system. All clips are authored in Blender (blender/ninja_anims.py)
--- and exported to ReplicatedStorage.Shared.Anims; this script blends them every frame.
--- Shift = ninja run, E = hand signs + Rasengan, Q = smoke substitution.
+-- Shinobi Legends: R6 movement animation system.
+-- Plays the BZ1 Studios movement pack (exported to ReplicatedStorage.Shared.PackAnims) straight onto the
+-- Motor6D joints with smooth cross-fades, so no animation uploads are needed.
+-- Shift = sprint, C = crouch (slide while sprinting), F = dash, E = Rasengan, Q = substitution.
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
@@ -12,82 +13,97 @@ local player = Players.LocalPlayer
 local rad = math.rad
 local A = CFrame.Angles
 
-local WALK, RUN = 16, 30
+local WALK, RUN, CROUCH = 16, 28, 8
 
 local MOTORS = {
-	root = {"HumanoidRootPart", "RootJoint"}, neck = {"Torso", "Neck"},
-	rs = {"Torso", "Right Shoulder"}, ls = {"Torso", "Left Shoulder"},
-	rh = {"Torso", "Right Hip"}, lh = {"Torso", "Left Hip"},
+	Torso = {"HumanoidRootPart", "RootJoint"}, Head = {"Torso", "Neck"},
+	["Right Arm"] = {"Torso", "Right Shoulder"}, ["Left Arm"] = {"Torso", "Left Shoulder"},
+	["Right Leg"] = {"Torso", "Right Hip"}, ["Left Leg"] = {"Torso", "Left Hip"},
 }
 
 -- rotation in the parent part's space (x>0 swings a limb forward), optional vertical offset
 local function R(x, y, z, py) return CFrame.new(0, py or 0, 0) * A(rad(x), rad(y or 0), rad(z or 0)) end
 
--- ability poses layered over the locomotion
+-- ability poses layered over the movement (parent space)
 local POSES = {
-	sign = { root = R(-5), neck = R(-10), rs = R(85, -30, -35), ls = R(85, 30, 35) },
-	rasengan = { root = R(-12, -20, 0), neck = R(0, 15, 0), rs = R(90, 0, 5), ls = R(-40, 0, -10) },
+	sign = { Torso = R(-5), Head = R(-10), ["Right Arm"] = R(85, -30, -35), ["Left Arm"] = R(85, 30, 35) },
+	rasengan = { Torso = R(-12, -20, 0), Head = R(0, 15, 0), ["Right Arm"] = R(90, 0, 5), ["Left Arm"] = R(-40, 0, -10) },
 }
 
 -- ---------------------------------------------------------------- clips
-local Anims = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Anims"))
-local FPS = Anims.fps
+local Pack = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PackAnims"))
+local EASE = { Linear = Enum.EasingStyle.Linear, Cubic = Enum.EasingStyle.Cubic, CubicV2 = Enum.EasingStyle.Cubic,
+	Elastic = Enum.EasingStyle.Elastic, Bounce = Enum.EasingStyle.Bounce }
 local CLIPS = {}
-for name, clip in Anims.clips do
-	local frames = {}
-	for i, fr in clip.frames do
-		local t = {}
-		for role, v in fr do t[role] = R(v[1], v[2], v[3], v[4]) end
-		frames[i] = t
+for name, clip in Pack do
+	local tracks = {}
+	for joint, keys in clip.tracks do
+		local list = {}
+		for i, k in keys do
+			list[i] = { t = k[1], cf = CFrame.new(table.unpack(k[2])), style = k[3], dir = Enum.EasingDirection[k[4]] or Enum.EasingDirection.In }
+		end
+		tracks[joint] = list
 	end
-	CLIPS[name] = { loop = clip.loop, frames = frames, n = #frames }
+	CLIPS[name] = { length = math.max(clip.length, 1 / 30), loop = clip.loop, tracks = tracks }
 end
 
--- sample a clip at normalised phase p (looping) or frame time (one-shot)
-local function sample(name, p, role)
-	local c = CLIPS[name]
-	local f
-	if c.loop then
-		f = (p % 1) * c.n
-	else
-		f = math.clamp(p * FPS, 0, c.n - 1)
+local function sampleTrack(keys, t)
+	if t <= keys[1].t then return keys[1].cf end
+	for i = 1, #keys - 1 do
+		local a, b = keys[i], keys[i + 1]
+		if t < b.t then
+			if a.style == "Constant" then return a.cf end
+			local u = (t - a.t) / (b.t - a.t)
+			u = TweenService:GetValue(u, EASE[a.style] or Enum.EasingStyle.Linear, a.dir)
+			return a.cf:Lerp(b.cf, u)
+		end
 	end
-	local i = math.floor(f)
-	local a = c.frames[(c.loop and i % c.n or i) + 1][role]
-	local b = c.frames[(c.loop and (i + 1) % c.n or math.min(i + 1, c.n - 1)) + 1][role]
-	return a:Lerp(b, f - i)
+	return keys[#keys].cf
 end
 
 -- ---------------------------------------------------------------- state
-local state = { pose = nil, busy = false, running = false }
+local state = { pose = nil, busy = false, running = false, crouched = false, dead = false }
 local joints = {}
-local weights = { idle = 1, walk = 0, run = 0, jump = 0, fall = 0 }
-local idleT, locoP, airT, fallT, land, overlayW = 0, 0, 0, 0, 0, 0
-local lastPose = nil
+local mix = {}       -- clip name -> { w = weight, t = time }
+local action = nil   -- one-shot that overrides movement: { name, t, until }
+local land, overlayW, lastPose = 0, 0, nil
+
+local function play(name, duration)
+	action = { name = name, stop = os.clock() + (duration or CLIPS[name].length) }
+	mix[name] = { w = mix[name] and mix[name].w or 0, t = 0 }
+end
 
 local function setup(char)
-	joints = {}
+	joints, mix, action = {}, {}, nil
 	local hum = char:WaitForChild("Humanoid")
-	if hum.RigType ~= Enum.HumanoidRigType.R6 then return end -- server swaps everyone to R6
-	-- our clips replace Roblox's default animations entirely
+	if hum.RigType ~= Enum.HumanoidRigType.R6 then return end -- server spawns everyone as R6
 	local animate = char:FindFirstChild("Animate") or char:WaitForChild("Animate", 2)
 	if animate then animate:Destroy() end
 	local animator = hum:FindFirstChildOfClass("Animator")
 	if animator then for _, tr in animator:GetPlayingAnimationTracks() do tr:Stop(0) end end
-	for role, path in MOTORS do
+	for joint, path in MOTORS do
 		local p = char:WaitForChild(path[1], 5)
 		local m = p and p:WaitForChild(path[2], 5)
-		if m then joints[role] = { motor = m, c0 = m.C0 } end
+		if m then joints[joint] = { motor = m, c0 = m.C0 } end
 	end
 	hum.StateChanged:Connect(function(_, new)
 		if new == Enum.HumanoidStateType.Jumping then
-			airT = 0
+			mix["Stylized Jump"] = { w = mix["Stylized Jump"] and mix["Stylized Jump"].w or 0, t = 0 }
 		elseif new == Enum.HumanoidStateType.Landed then
-			land = math.clamp(land + 1, 0, 1)
+			land = 1
 		end
 	end)
-	state.busy, state.running, state.pose = false, false, nil
-	weights = { idle = 1, walk = 0, run = 0, jump = 0, fall = 0 }
+	hum.Died:Connect(function()
+		state.dead = true
+		play("Death", 99)
+	end)
+	state.busy, state.running, state.crouched, state.dead, state.pose = false, false, false, false, nil
+	mix["Stylized Idle 1"] = { w = 1, t = 0 }
+end
+
+-- parent-space offset -> joint Transform space
+local function toLocal(c0, cf)
+	return c0:Inverse() * CFrame.new(c0.Position) * cf * c0.Rotation
 end
 
 RunService.PreSimulation:Connect(function(dt)
@@ -96,67 +112,125 @@ RunService.PreSimulation:Connect(function(dt)
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not (hum and root) or not next(joints) then return end
 
-	if not state.busy then hum.WalkSpeed = state.running and RUN or WALK end
+	if not state.busy and not state.dead then
+		hum.WalkSpeed = state.crouched and CROUCH or (state.running and RUN or WALK)
+	end
 	local vel = root.AssemblyLinearVelocity
-	local speed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+	local flat = Vector3.new(vel.X, 0, vel.Z)
+	local speed = flat.Magnitude
 	local grounded = hum.FloorMaterial ~= Enum.Material.Air
+	if action and os.clock() > action.stop and not state.dead then action = nil end
 
-	-- choose the clip we want
-	local want
-	if not grounded then
-		airT += dt
-		want = (vel.Y > 1 and airT < 0.6) and "jump" or "fall"
+	-- what should be playing (clip -> target weight), and how fast
+	local want, rate = {}, {}
+	if action then
+		want[action.name] = 1
+	elseif not grounded then
+		want["Stylized Jump"] = 1
+	elseif state.crouched then
+		if speed < 0.6 then want["Crouch Idle"] = 1 else want["Crouch Walk"] = 1; rate["Crouch Walk"] = speed / CROUCH end
 	elseif speed < 0.6 then
-		want = "idle"
+		want["Stylized Idle 1"] = 1
 	elseif state.running and speed > WALK + 2 then
-		want = "run"
+		want["Stylized Run 1"] = 1; rate["Stylized Run 1"] = speed / RUN
 	else
-		want = "walk"
+		-- direction-aware walking: blend forward / back / strafe by where you're moving relative to facing
+		local d = root.CFrame:VectorToObjectSpace(flat.Unit)
+		local f, b, l, r = math.max(0, -d.Z), math.max(0, d.Z), math.max(0, -d.X), math.max(0, d.X)
+		local sum = f + b + l + r
+		local s = speed / WALK
+		want["Stylized Walk"], want["Walk Backwards"], want["Walk Left"], want["Walk Right"] = f / sum, b / sum, l / sum, r / sum
+		rate["Stylized Walk"], rate["Walk Backwards"], rate["Walk Left"], rate["Walk Right"] = s, s, s, s
 	end
 
-	-- cross-fade weights (critically damped feel)
-	local k = (want == "jump" or want == "fall") and 14 or 9
-	local a = 1 - math.exp(-k * dt)
-	local total = 0
-	for name, w in weights do
-		weights[name] = w + ((name == want and 1 or 0) - w) * a
-		total += weights[name]
+	-- cross-fade + advance clip clocks
+	local a = 1 - math.exp(-(action and 18 or 10) * dt)
+	for name, target in want do
+		if not mix[name] then mix[name] = { w = 0, t = 0 } end
+	end
+	for name, m in mix do
+		m.w += ((want[name] or 0) - m.w) * a
+		if m.w < 0.001 and not want[name] then
+			mix[name] = nil
+		else
+			local clip = CLIPS[name]
+			m.t += dt * math.clamp(rate[name] or 1, 0.4, 1.8)
+			if not clip.loop or name == "Death" then m.t = math.min(m.t, clip.length) end
+		end
 	end
 
-	-- advance clocks; walk and run share one stride phase so the legs never pop between them
-	idleT += dt / (CLIPS.idle.n / FPS)
-	local walkRate = (speed / WALK) / (CLIPS.walk.n / FPS)
-	local runRate = (speed / RUN) / (CLIPS.run.n / FPS)
-	local lw = weights.walk + weights.run
-	if lw > 0.001 then locoP += dt * (walkRate * weights.walk + runRate * weights.run) / lw end
-	fallT += dt / (CLIPS.fall.n / FPS)
-	land *= math.exp(-7 * dt)
+	land *= math.exp(-8 * dt)
 	overlayW += (((state.busy and state.pose) and 1 or 0) - overlayW) * (1 - math.exp(-16 * dt))
 	if state.pose then lastPose = state.pose end
 
-	local phases = { idle = idleT, walk = locoP, run = locoP, jump = airT, fall = fallT }
-	for role, j in joints do
+	for joint, j in joints do
 		local cf, acc = nil, 0
-		for name, w in weights do
-			if w > 0.002 then
-				local c = sample(name, phases[name], role)
-				acc += w
-				cf = cf and cf:Lerp(c, w / acc) or c
-			end
+		for name, m in mix do
+			local clip = CLIPS[name]
+			local keys = clip.tracks[joint]
+			local c = keys and sampleTrack(keys, clip.loop and name ~= "Death" and (m.t % clip.length) or m.t) or CFrame.identity
+			acc += m.w
+			cf = cf and cf:Lerp(c, m.w / acc) or c
 		end
 		cf = cf or CFrame.identity
-		-- landing: brief dip + lean that springs back
-		if role == "root" then
-			cf = CFrame.new(0, -0.3 * land, 0) * A(rad(-9 * land), 0, 0) * cf
-		elseif role == "rs" or role == "ls" then
-			cf = A(rad(-12 * land), 0, 0) * cf
+		-- landing: a short dip that springs back
+		if land > 0.01 and joint == "Torso" then
+			cf = toLocal(j.c0, R(-7 * land, 0, 0, -0.25 * land)) * cf
 		end
 		local pose = lastPose and POSES[lastPose]
-		if pose and pose[role] and overlayW > 0.002 then cf = cf:Lerp(pose[role], overlayW) end
-		local c0 = j.c0
-		j.motor.Transform = c0:Inverse() * CFrame.new(c0.Position) * cf * c0.Rotation
+		if pose and pose[joint] and overlayW > 0.002 then cf = cf:Lerp(toLocal(j.c0, pose[joint]), overlayW) end
+		j.motor.Transform = cf
 	end
 end)
+
+-- ---------------------------------------------------------------- dash (F) and slide (C while sprinting)
+local lastDash = 0
+local function push(root, dir, speed, time)
+	local att = Instance.new("Attachment")
+	att.Parent = root
+	local lv = Instance.new("LinearVelocity")
+	lv.Attachment0 = att
+	lv.ForceLimitMode = Enum.ForceLimitMode.PerAxis
+	lv.MaxAxesForce = Vector3.new(1e5, 0, 1e5)
+	lv.VectorVelocity = dir * speed
+	lv.Parent = root
+	local t0 = os.clock()
+	local conn
+	conn = RunService.Heartbeat:Connect(function()
+		local k = (os.clock() - t0) / time
+		if k >= 1 or not lv.Parent then conn:Disconnect(); lv:Destroy(); att:Destroy(); return end
+		lv.VectorVelocity = dir * speed * (1 - k * 0.7)
+	end)
+end
+
+local function dash()
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not (hum and root) or state.busy or state.dead or os.clock() - lastDash < 0.8 then return end
+	lastDash = os.clock()
+	local move = hum.MoveDirection
+	local dir = move.Magnitude > 0.1 and move.Unit or root.CFrame.LookVector
+	local d = root.CFrame:VectorToObjectSpace(dir)
+	local name = math.abs(d.X) > math.abs(d.Z) and (d.X > 0 and "Dash Right" or "Dash Left") or (d.Z > 0 and "Dash Back" or "Dash Forward")
+	play(name)
+	push(root, Vector3.new(dir.X, 0, dir.Z).Unit, 62, 0.28)
+end
+
+local function crouchOrSlide()
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root or state.busy or state.dead then return end
+	local v = root.AssemblyLinearVelocity
+	local flat = Vector3.new(v.X, 0, v.Z)
+	if state.running and flat.Magnitude > RUN - 6 and not state.crouched then
+		play("Slide", 0.75)
+		push(root, flat.Unit, 48, 0.75)
+	else
+		state.crouched = not state.crouched
+		if state.crouched then play("Crouch Start") end
+	end
+end
 
 -- ===== effects =====
 local function part(props)
@@ -258,6 +332,10 @@ UIS.InputBegan:Connect(function(input, gp)
 	if gp then return end
 	if input.KeyCode == Enum.KeyCode.LeftShift then
 		state.running = true
+	elseif input.KeyCode == Enum.KeyCode.C then
+		crouchOrSlide()
+	elseif input.KeyCode == Enum.KeyCode.F then
+		dash()
 	elseif input.KeyCode == Enum.KeyCode.E then
 		task.spawn(rasengan)
 	elseif input.KeyCode == Enum.KeyCode.Q then
@@ -272,10 +350,10 @@ end)
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn = "ShinobiHUD", false
 local lbl = Instance.new("TextLabel")
-lbl.Size, lbl.Position = UDim2.new(0, 360, 0, 64), UDim2.new(0, 16, 1, -80)
+lbl.Size, lbl.Position = UDim2.new(0, 360, 0, 78), UDim2.new(0, 16, 1, -94)
 lbl.BackgroundColor3, lbl.BackgroundTransparency = Color3.new(0, 0, 0), 0.4
 lbl.TextColor3, lbl.Font, lbl.TextSize = Color3.fromRGB(255, 170, 60), Enum.Font.GothamBold, 16
-lbl.Text = "SHINOBI LEGENDS\nShift: Ninja Run   E: Rasengan   Q: Substitution"
+lbl.Text = "SHINOBI LEGENDS\nShift Sprint   C Crouch/Slide   F Dash\nE Rasengan   Q Substitution"
 Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 8)
 lbl.Parent = gui
 gui.Parent = player:WaitForChild("PlayerGui")

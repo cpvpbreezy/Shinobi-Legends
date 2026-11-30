@@ -14,6 +14,7 @@ local function spawnR6(player)
 	player.Character = char
 	char.Parent = workspace
 	local hum = char:WaitForChild("Humanoid")
+	hum.BreakJointsOnDeath = false -- let the death animation play
 	hum.Died:Connect(function()
 		task.wait(Players.RespawnTime)
 		spawnR6(player)

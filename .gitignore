@@ -2,3 +2,5 @@ ShinobiLegends.rbxl
 *.lock
 rojo.log
 *.blend1
+src/shared/PackAnims.lua
+tools/inspect/
